@@ -1,0 +1,28 @@
+[workspace]
+members = [".", "examples", "xtask"]
+
+[package]
+name = "nih_plug_vstgui"
+version = "0.0.0"
+edition = "2021"
+authors = ["Robbert van der Helm <mail@robbertvanderhelm.nl>"]
+license = "ISC"
+
+description = "An adapter to use VSTGUI GUIs with NIH-plug"
+
+[dependencies]
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug/" }
+
+crossbeam = "0.8"
+parking_lot = "0.12"
+# To make the state persistable
+serde = { version = "1.0", features = ["derive"] }
+
+[build-dependencies]
+bindgen = "0.72.1"
+cc = "1.0"
+cmake = "0.1"
+
+[dev-dependencies]
+proptest = "1.0"
+serde_json = "1.0"

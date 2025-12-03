@@ -1,0 +1,18 @@
+[package]
+name = "gain_gui_vstgui"
+version = "0.1.0"
+edition = "2021"
+authors = ["Robbert van der Helm <mail@robbertvanderhelm.nl>"]
+license = "ISC"
+
+description = "A simple gain plugin with a VSTGUI GUI"
+
+[lib]
+# The `lib` artifact is needed for the standalone target
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug/", features = ["standalone"] }
+nih_plug_vstgui = { path = "../" }
+
+atomic_float = "1.1.0"
