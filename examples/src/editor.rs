@@ -1,5 +1,5 @@
 use atomic_float::AtomicF32;
-use nih_plug::prelude::Editor;
+use nih_plug::prelude::{Editor, Param};
 use nih_plug_vstgui::{
     create_vstgui_editor, Color, CustomView, CustomViewHandler, DrawContext, Rect, VSTGUIState,
 };
@@ -13,10 +13,13 @@ pub(crate) fn default_state() -> Arc<VSTGUIState> {
 
 pub(crate) fn create(
     params: Arc<GainParams>,
-    peak_meter: Arc<AtomicF32>,
+    _peak_meter: Arc<AtomicF32>,
     editor_state: Arc<VSTGUIState>,
 ) -> Option<Box<dyn Editor>> {
-    create_vstgui_editor(editor_state, move |frame, _context| {
+    eprintln!("[EDITOR] create() called");
+    create_vstgui_editor(editor_state, move |frame, context| {
+        eprintln!("[EDITOR] Building GUI...");
+
         // Create background view
         let background = CustomView::new(
             Rect::new(0.0, 0.0, 400.0, 300.0),
@@ -27,13 +30,21 @@ pub(crate) fn create(
         frame
             .add_view(background.view().as_ptr())
             .expect("Failed to add background");
+        eprintln!("[EDITOR] Added background view");
+        
+        // Prevent Rust from dropping the view - VSTGUI now owns it via reference counting
+        std::mem::forget(background);
 
         // Create gain knob visualization
         let gain_params = params.clone();
+        let gui_context = context.clone();
         let gain_view = CustomView::new(
             Rect::new(150.0, 80.0, 250.0, 180.0),
             Box::new(GainKnobView {
                 params: gain_params,
+                context: gui_context,
+                mouse_down_y: None,
+                initial_value: None,
             }),
         )
         .expect("Failed to create gain knob view");
@@ -41,7 +52,20 @@ pub(crate) fn create(
         frame
             .add_view(gain_view.view().as_ptr())
             .expect("Failed to add gain knob");
+        eprintln!("[EDITOR] Added gain knob view");
+        // Enable interaction on the gain knob view
+        let mut gain_view_for_input = gain_view; // move into mut for enabling input
+        eprintln!("[EDITOR] Enabling mouse on gain knob...");
+        gain_view_for_input.view_mut().enable_mouse(true);
+        eprintln!("[EDITOR] Requesting focus on gain knob...");
+        gain_view_for_input.view_mut().request_focus();
+        eprintln!("[EDITOR] Mouse and focus enabled for gain knob");
+        // Prevent Rust from dropping the view - VSTGUI now owns it via reference counting
+        std::mem::forget(gain_view_for_input);
 
+        // Peak meter disabled to prevent automatic GUI updates
+        // Uncomment below to re-enable peak meter visualization
+        /*
         // Create peak meter
         let meter = CustomView::new(
             Rect::new(280.0, 80.0, 320.0, 220.0),
@@ -54,6 +78,13 @@ pub(crate) fn create(
         frame
             .add_view(meter.view().as_ptr())
             .expect("Failed to add peak meter");
+        eprintln!("[EDITOR] Added peak meter view");
+        
+        // Prevent Rust from dropping the view - VSTGUI now owns it via reference counting
+        std::mem::forget(meter);
+        */
+        
+        eprintln!("[EDITOR] GUI build closure completed successfully");
     })
 }
 
@@ -62,6 +93,7 @@ struct BackgroundView;
 
 impl CustomViewHandler for BackgroundView {
     fn draw(&mut self, ctx: &mut DrawContext, rect: Rect) {
+        eprintln!("[EDITOR] BackgroundView::draw called");
         // Dark background
         ctx.set_color(Color::rgb(30, 30, 35));
         ctx.fill_rect(rect);
@@ -95,10 +127,14 @@ impl CustomViewHandler for BackgroundView {
 // Gain knob visualization
 struct GainKnobView {
     params: Arc<GainParams>,
+    context: Arc<dyn nih_plug::prelude::GuiContext>,
+    mouse_down_y: Option<f64>,  // Track Y position when mouse was pressed
+    initial_value: Option<f32>,  // Initial gain value when drag started
 }
 
 impl CustomViewHandler for GainKnobView {
     fn draw(&mut self, ctx: &mut DrawContext, rect: Rect) {
+        eprintln!("[EDITOR] GainKnobView::draw called");
         let center_x = (rect.left + rect.right) / 2.0;
         let center_y = (rect.top + rect.bottom) / 2.0;
         let radius = 40.0;
@@ -125,7 +161,6 @@ impl CustomViewHandler for GainKnobView {
         // Get current gain value (normalized 0-1)
         let gain_value = self.params.gain.value();
         // Manually normalize the value based on the parameter range
-        let gain_range = self.params.gain.range();
         let gain_normalized = ((gain_value - nih_plug::util::db_to_gain(-30.0)) 
             / (nih_plug::util::db_to_gain(30.0) - nih_plug::util::db_to_gain(-30.0))) as f64;
 
@@ -190,6 +225,73 @@ impl CustomViewHandler for GainKnobView {
             center_y + radius + 28.0,
         ));
     }
+
+    fn on_mouse_down(&mut self, _x: f64, y: f64) -> bool {
+        eprintln!("[EDITOR] GainKnobView::on_mouse_down at y={}", y);
+        // Begin parameter edit
+        unsafe {
+            self.context.raw_begin_set_parameter(self.params.gain.as_ptr());
+        }
+        // Store the initial Y position and current parameter value
+        self.mouse_down_y = Some(y);
+        self.initial_value = Some(self.params.gain.value());
+        true // Event handled
+    }
+
+    fn on_mouse_up(&mut self, _x: f64, y: f64) -> bool {
+        eprintln!("[EDITOR] GainKnobView::on_mouse_up at y={}", y);
+        // End parameter edit
+        unsafe {
+            self.context.raw_end_set_parameter(self.params.gain.as_ptr());
+        }
+        // Clear the drag state
+        self.mouse_down_y = None;
+        self.initial_value = None;
+        true // Event handled
+    }
+
+    fn on_mouse_moved(&mut self, _x: f64, y: f64, is_dragging: bool) -> bool {
+        if !is_dragging {
+            return false; // Not dragging, don't handle
+        }
+
+        if let (Some(start_y), Some(initial_value)) = (self.mouse_down_y, self.initial_value) {
+            eprintln!("[EDITOR] GainKnobView::on_mouse_moved drag at y={}", y);
+            
+            // Calculate the change in Y (inverted: drag up = increase)
+            let delta_y = start_y - y;
+            
+            // Scale factor: 100 pixels = full range (-30dB to +30dB)
+            // Range is from gain(-30dB) to gain(+30dB) in linear gain units
+            let min_gain = nih_plug::util::db_to_gain(-30.0);
+            let max_gain = nih_plug::util::db_to_gain(30.0);
+            let range = max_gain - min_gain;
+            
+            let sensitivity = range / 100.0; // 100 pixels for full range
+            let delta_value = (delta_y as f32) * sensitivity;
+            
+            // Calculate new value and clamp
+            let new_value = (initial_value + delta_value).clamp(min_gain, max_gain);
+            
+            // Normalize the value to 0.0-1.0 range for nih-plug
+            let normalized = (new_value - min_gain) / (max_gain - min_gain);
+            
+            // Set the parameter value using GuiContext
+            unsafe {
+                self.context.raw_set_parameter_normalized(self.params.gain.as_ptr(), normalized);
+            }
+            
+            eprintln!("[EDITOR] Updated gain from {} to {} (normalized={}, delta_y={}, delta_value={})",
+                     initial_value, new_value, normalized, delta_y, delta_value);
+            
+            // Note: The view will be redrawn automatically by VSTGUI when the parameter changes
+            // or we could call invalid() on the view to force a redraw
+            
+            true // Event handled
+        } else {
+            false
+        }
+    }
 }
 
 // Peak meter visualization
@@ -199,6 +301,7 @@ struct PeakMeterView {
 
 impl CustomViewHandler for PeakMeterView {
     fn draw(&mut self, ctx: &mut DrawContext, rect: Rect) {
+        eprintln!("[EDITOR] PeakMeterView::draw called");
         // Meter background
         ctx.set_color(Color::rgb(40, 40, 50));
         ctx.fill_rect(rect);

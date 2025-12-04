@@ -84,8 +84,8 @@ impl ParamControl {
             context: context.clone(),
         };
 
-        // Set the listener on the control
-        control.set_listener(Box::new(listener));
+        // NOTE: Old listener system disabled. Use CustomView callbacks instead for parameter control.
+        // control.set_listener(Box::new(listener));
 
         Self {
             control,

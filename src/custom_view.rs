@@ -75,6 +75,55 @@ pub trait CustomViewHandler: Send {
     fn on_size_changed(&mut self, _new_size: Rect) {
         // Default implementation does nothing
     }
+
+    /// Called when a mouse button is pressed down.
+    ///
+    /// Return true if the event was handled, false otherwise.
+    ///
+    /// # Arguments
+    ///
+    /// * `x` - X coordinate of the mouse
+    /// * `y` - Y coordinate of the mouse
+    ///
+    /// # Safety
+    ///
+    /// This method is called on the main/GUI thread.
+    fn on_mouse_down(&mut self, _x: f64, _y: f64) -> bool {
+        false // Default: not handled
+    }
+
+    /// Called when a mouse button is released.
+    ///
+    /// Return true if the event was handled, false otherwise.
+    ///
+    /// # Arguments
+    ///
+    /// * `x` - X coordinate of the mouse
+    /// * `y` - Y coordinate of the mouse
+    ///
+    /// # Safety
+    ///
+    /// This method is called on the main/GUI thread.
+    fn on_mouse_up(&mut self, _x: f64, _y: f64) -> bool {
+        false // Default: not handled
+    }
+
+    /// Called when the mouse is moved or dragged.
+    ///
+    /// Return true if the event was handled, false otherwise.
+    ///
+    /// # Arguments
+    ///
+    /// * `x` - X coordinate of the mouse
+    /// * `y` - Y coordinate of the mouse
+    /// * `is_dragging` - True if a mouse button is currently pressed
+    ///
+    /// # Safety
+    ///
+    /// This method is called on the main/GUI thread.
+    fn on_mouse_moved(&mut self, _x: f64, _y: f64, _is_dragging: bool) -> bool {
+        false // Default: not handled
+    }
 }
 
 /// A view that supports custom drawing through a handler.
@@ -143,8 +192,10 @@ impl CustomView {
         crate::thread_check::assert_main_thread()
             .map_err(|_| crate::view::ViewError::OperationFailed("thread safety violation".to_string()))?;
 
-        // Box the handler and convert to a raw pointer for C++
-        let handler_ptr = Box::into_raw(handler) as *mut c_void;
+        // Double-box the handler to create a thin pointer that can pass through C FFI
+        // Box<dyn Trait> is a fat pointer (data + vtable), which cannot pass through void*
+        // So we box it again to get a thin pointer to the fat pointer
+        let handler_ptr = Box::into_raw(Box::new(handler)) as *mut c_void;
 
         let ffi_rect: crate::ffi::Rect = size.into();
         
@@ -158,12 +209,23 @@ impl CustomView {
         };
         
         if ptr.is_null() {
-            // Clean up the handler if view creation failed
+            // Clean up the double-boxed handler if view creation failed
             unsafe {
-                let _ = Box::from_raw(handler_ptr as *mut Box<dyn CustomViewHandler>);
+                let _ = Box::from_raw(handler_ptr as *mut Box<Box<dyn CustomViewHandler>>);
             }
             crate::error::log_error("Failed to create custom view: vstgui_custom_view_new returned null");
             return Err(crate::view::ViewError::CreationFailed);
+        }
+        
+        // Set up mouse event callbacks
+        unsafe {
+            crate::ffi::vstgui_custom_view_set_mouse_callbacks(
+                ptr,
+                handler_ptr,
+                Some(vstgui_custom_view_mouse_down),
+                Some(vstgui_custom_view_mouse_up),
+                Some(vstgui_custom_view_mouse_moved),
+            );
         }
         
         // Create a View wrapper from the pointer
@@ -217,8 +279,8 @@ impl CustomView {
         // Notify the handler of the size change
         if !self._handler_ptr.is_null() {
             unsafe {
-                let handler = &mut *(self._handler_ptr as *mut Box<dyn CustomViewHandler>);
-                handler.on_size_changed(size);
+                let handler_box = &mut *(self._handler_ptr as *mut Box<Box<dyn CustomViewHandler>>);
+                handler_box.as_mut().on_size_changed(size);
             }
         }
     }
@@ -239,10 +301,10 @@ impl CustomView {
 
 impl Drop for CustomView {
     fn drop(&mut self) {
-        // Clean up the handler
+        // Clean up the double-boxed handler
         if !self._handler_ptr.is_null() {
             unsafe {
-                let _ = Box::from_raw(self._handler_ptr as *mut Box<dyn CustomViewHandler>);
+                let _ = Box::from_raw(self._handler_ptr as *mut Box<Box<dyn CustomViewHandler>>);
             }
         }
     }
@@ -270,13 +332,38 @@ pub unsafe extern "C" fn vstgui_custom_view_draw(
 ) {
     // Catch any panics to prevent unwinding into C++
     let _ = std::panic::catch_unwind(|| {
+        eprintln!("[RUST] vstgui_custom_view_draw: entry, user_data={:p}, context={:p}", user_data, context);
         if user_data.is_null() || context.is_null() {
             crate::error::log_error("vstgui_custom_view_draw: null pointer");
             return;
         }
 
-        // SAFETY: The caller guarantees these pointers are valid
-        let handler = unsafe { &mut *(user_data as *mut Box<dyn CustomViewHandler>) };
+        // Extra safety: validate user_data alignment and rule out obvious sentinels
+        let ud_addr = user_data as usize;
+        let required_align = std::mem::align_of::<Box<dyn CustomViewHandler>>();
+        if ud_addr % required_align != 0 {
+            crate::error::log_error(&format!(
+                "vstgui_custom_view_draw: misaligned user_data {:p} (align {}), skipping draw",
+                user_data, required_align
+            ));
+            return;
+        }
+        if ud_addr <= 0xFF {
+            crate::error::log_error(&format!(
+                "vstgui_custom_view_draw: suspicious small user_data value {:p}, skipping draw",
+                user_data
+            ));
+            return;
+        }
+
+        eprintln!("[RUST] vstgui_custom_view_draw: dereferencing handler_box...");
+        // SAFETY: The caller guarantees these pointers are valid and alignment was checked above
+        // We double-boxed the handler, but user_data stores a thin pointer to Box<dyn Trait>
+        let handler_box = unsafe { &mut *(user_data as *mut Box<dyn CustomViewHandler>) };
+        eprintln!("[RUST] vstgui_custom_view_draw: getting handler from box...");
+        // Dereference the outer Box to get the inner Box<dyn Trait>
+        let handler = &mut **handler_box;
+        eprintln!("[RUST] vstgui_custom_view_draw: handler obtained, creating DrawContext...");
         
         let mut draw_context = match unsafe { DrawContext::from_ptr(context) } {
             Ok(ctx) => ctx,
@@ -286,9 +373,69 @@ pub unsafe extern "C" fn vstgui_custom_view_draw(
             }
         };
 
+        eprintln!("[RUST] vstgui_custom_view_draw: calling handler.draw...");
         let rect = Rect::new(left, top, right, bottom);
         handler.draw(&mut draw_context, rect);
+        eprintln!("[RUST] vstgui_custom_view_draw: handler.draw completed");
     });
+}
+
+/// C callback for mouse down events from VSTGUI custom views.
+///
+/// Returns 1 if the event was handled, 0 otherwise.
+#[no_mangle]
+pub unsafe extern "C" fn vstgui_custom_view_mouse_down(
+    user_data: *mut c_void,
+    x: f64,
+    y: f64,
+) -> i32 {
+    std::panic::catch_unwind(|| {
+        if user_data.is_null() {
+            return 0;
+        }
+        let handler_box = unsafe { &mut *(user_data as *mut Box<dyn CustomViewHandler>) };
+        let handler = &mut **handler_box;
+        if handler.on_mouse_down(x, y) { 1 } else { 0 }
+    }).unwrap_or(0)
+}
+
+/// C callback for mouse up events from VSTGUI custom views.
+///
+/// Returns 1 if the event was handled, 0 otherwise.
+#[no_mangle]
+pub unsafe extern "C" fn vstgui_custom_view_mouse_up(
+    user_data: *mut c_void,
+    x: f64,
+    y: f64,
+) -> i32 {
+    std::panic::catch_unwind(|| {
+        if user_data.is_null() {
+            return 0;
+        }
+        let handler_box = unsafe { &mut *(user_data as *mut Box<dyn CustomViewHandler>) };
+        let handler = &mut **handler_box;
+        if handler.on_mouse_up(x, y) { 1 } else { 0 }
+    }).unwrap_or(0)
+}
+
+/// C callback for mouse moved/dragged events from VSTGUI custom views.
+///
+/// Returns 1 if the event was handled, 0 otherwise.
+#[no_mangle]
+pub unsafe extern "C" fn vstgui_custom_view_mouse_moved(
+    user_data: *mut c_void,
+    x: f64,
+    y: f64,
+    is_dragging: i32,
+) -> i32 {
+    std::panic::catch_unwind(|| {
+        if user_data.is_null() {
+            return 0;
+        }
+        let handler_box = unsafe { &mut *(user_data as *mut Box<dyn CustomViewHandler>) };
+        let handler = &mut **handler_box;
+        if handler.on_mouse_moved(x, y, is_dragging != 0) { 1 } else { 0 }
+    }).unwrap_or(0)
 }
 
 #[cfg(test)]

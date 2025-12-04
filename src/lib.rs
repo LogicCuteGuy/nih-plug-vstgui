@@ -115,6 +115,7 @@ pub mod ffi {
     pub type ControlBeginEditCallback = VSTGUIControlBeginEditCallback;
     pub type ControlEndEditCallback = VSTGUIControlEndEditCallback;
 
+
     // Safety helpers for null pointer checks
     impl VSTGUIRect {
         /// Creates a new rectangle with the given coordinates

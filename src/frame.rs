@@ -8,6 +8,10 @@ use crate::types::Rect;
 use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
+use std::sync::Once;
+
+/// Ensures VSTGUI platform is initialized exactly once
+static VSTGUI_INIT: Once = Once::new();
 
 /// Errors that can occur when working with frames.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,6 +62,7 @@ impl std::error::Error for FrameError {}
 /// ```
 pub struct Frame {
     inner: NonNull<ffi::Frame>,
+    is_open: bool,
     _marker: PhantomData<ffi::Frame>,
 }
 
@@ -76,7 +81,14 @@ impl Frame {
     /// # Safety
     ///
     /// This function must be called on the main/GUI thread.
-    pub fn new(size: Rect, system_window: *mut c_void) -> Result<Self, FrameError> {
+    pub fn new(size: Rect, _system_window: *mut c_void) -> Result<Self, FrameError> {
+        // Initialize VSTGUI platform once
+        VSTGUI_INIT.call_once(|| {
+            unsafe {
+                ffi::vstgui_init();
+            }
+        });
+
         // Check thread safety in debug builds
         #[cfg(debug_assertions)]
         crate::thread_check::assert_main_thread()
@@ -84,7 +96,8 @@ impl Frame {
 
         let ffi_rect: ffi::Rect = size.into();
         
-        let ptr = unsafe { ffi::vstgui_frame_new(ffi_rect, system_window) };
+        // Don't pass system_window to frame constructor - it should only be passed to open()
+        let ptr = unsafe { ffi::vstgui_frame_new(ffi_rect, std::ptr::null_mut()) };
         
         if ptr.is_null() {
             crate::error::log_error("Failed to create frame: vstgui_frame_new returned null");
@@ -95,6 +108,7 @@ impl Frame {
         
         Ok(Self {
             inner,
+            is_open: false,
             _marker: PhantomData,
         })
     }
@@ -121,6 +135,7 @@ impl Frame {
         let result = unsafe { ffi::vstgui_frame_open(self.inner.as_ptr(), parent_window) };
         
         if result != 0 {
+            self.is_open = true;
             Ok(())
         } else {
             crate::error::log_error("Failed to open frame window");
@@ -143,8 +158,11 @@ impl Frame {
             return;
         }
 
-        unsafe {
-            ffi::vstgui_frame_close(self.inner.as_ptr());
+        if self.is_open {
+            unsafe {
+                ffi::vstgui_frame_close(self.inner.as_ptr());
+            }
+            self.is_open = false;
         }
     }
 
@@ -164,6 +182,7 @@ impl Frame {
     ///
     /// This function must be called on the main/GUI thread.
     pub fn add_view(&mut self, view: *mut ffi::View) -> Result<(), FrameError> {
+        eprintln!("[FRAME] add_view called with view pointer: {:p}", view);
         // Check thread safety in debug builds
         #[cfg(debug_assertions)]
         crate::thread_check::assert_main_thread()
@@ -174,9 +193,11 @@ impl Frame {
             return Err(FrameError::NullPointer);
         }
         
+        eprintln!("[FRAME] Calling vstgui_frame_add_view...");
         unsafe {
             ffi::vstgui_frame_add_view(self.inner.as_ptr(), view);
         }
+        eprintln!("[FRAME] vstgui_frame_add_view returned successfully");
         
         Ok(())
     }
@@ -359,9 +380,13 @@ impl Frame {
 impl Drop for Frame {
     fn drop(&mut self) {
         // Close the frame if it's still open
+        if self.is_open {
+            unsafe {
+                ffi::vstgui_frame_close(self.inner.as_ptr());
+            }
+        }
+        // Always release the frame (calls forget() in C++ for reference counting)
         unsafe {
-            ffi::vstgui_frame_close(self.inner.as_ptr());
-            // Release the frame (calls forget() in C++)
             ffi::vstgui_frame_free(self.inner.as_ptr());
         }
     }

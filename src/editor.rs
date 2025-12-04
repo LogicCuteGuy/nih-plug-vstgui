@@ -126,15 +126,8 @@ impl Editor for VSTGUIEditor {
             }
         };
 
-        // Apply system scaling factor if provided
-        if let Some(factor) = system_scaling_factor {
-            frame.set_zoom(factor as f64);
-        }
-
-        // Call the user's app function to build the interface
-        app(&mut frame, context.clone());
-
-        // Open the frame window
+        // Open the frame window FIRST before adding any views
+        eprintln!("[EDITOR] Opening frame with parent window {:?}", parent_window);
         if let Err(err) = frame.open(parent_window) {
             crate::error::log_error(&format!("Failed to open VSTGUI window: {}", err));
             return Box::new(VSTGUIEditorHandle {
@@ -143,8 +136,23 @@ impl Editor for VSTGUIEditor {
             });
         }
 
+        // Apply system scaling factor if provided
+        if let Some(factor) = system_scaling_factor {
+            frame.set_zoom(factor as f64);
+        }
+
+        // Call the user's app function to build the interface AFTER opening
+        eprintln!("[EDITOR] Building GUI interface...");
+        app(&mut frame, context.clone());
+        eprintln!("[EDITOR] GUI interface built, triggering repaint...");
+        
+        // Force a repaint to trigger the draw cycle
+        frame.invalid();
+        eprintln!("[EDITOR] Frame invalidated, repaint queued");
+
         // Mark the editor as open
         vstgui_state.set_open(true);
+        eprintln!("[EDITOR] Frame opened successfully");
 
         Box::new(VSTGUIEditorHandle {
             vstgui_state: vstgui_state.clone(),
@@ -210,14 +218,18 @@ unsafe impl Send for VSTGUIEditorHandle {}
 
 impl Drop for VSTGUIEditorHandle {
     fn drop(&mut self) {
+        eprintln!("[EDITOR] VSTGUIEditorHandle dropping");
         // Mark the editor as closed
         self.vstgui_state.set_open(false);
         
         // Close the VSTGUI frame if it exists
         if let Some(mut frame) = self.frame.take() {
+            eprintln!("[EDITOR] Closing frame");
             frame.close();
+            eprintln!("[EDITOR] Frame closed, will drop");
             // The Frame's Drop implementation will handle the rest of the cleanup
         }
+        eprintln!("[EDITOR] VSTGUIEditorHandle dropped");
     }
 }
 

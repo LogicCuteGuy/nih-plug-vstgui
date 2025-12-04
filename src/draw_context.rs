@@ -126,6 +126,7 @@ impl DrawContext {
     /// This method addresses Requirement 7.4: "WHEN custom drawing code executes
     /// THEN the system SHALL ensure graphics state is properly managed"
     pub fn set_color(&mut self, color: Color) {
+        eprintln!("[RUST] DrawContext::set_color: color=({}, {}, {})", color.red, color.green, color.blue);
         // Check thread safety in debug builds
         #[cfg(debug_assertions)]
         if let Err(_) = crate::thread_check::assert_main_thread() {
@@ -134,9 +135,11 @@ impl DrawContext {
         }
 
         let ffi_color: ffi::Color = color.into();
+        eprintln!("[RUST] DrawContext::set_color: calling vstgui_draw_set_color, context={:p}", self.inner.as_ptr());
         unsafe {
             ffi::vstgui_draw_set_color(self.inner.as_ptr(), ffi_color);
         }
+        eprintln!("[RUST] DrawContext::set_color: returned");
     }
 
     /// Sets the line width for stroke operations.

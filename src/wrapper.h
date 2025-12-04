@@ -100,6 +100,7 @@ typedef void (*VSTGUIControlValueChangedCallback)(void* user_data, VSTGUIControl
 typedef void (*VSTGUIControlBeginEditCallback)(void* user_data, VSTGUIControl* control);
 typedef void (*VSTGUIControlEndEditCallback)(void* user_data, VSTGUIControl* control);
 
+/* OLD EVENT CALLBACK SYSTEM - COMMENTED OUT
 // Mouse event callbacks
 typedef void (*VSTGUIMouseDownCallback)(void* user_data, VSTGUIView* view, VSTGUIMouseEvent event);
 typedef void (*VSTGUIMouseUpCallback)(void* user_data, VSTGUIView* view, VSTGUIMouseEvent event);
@@ -137,6 +138,7 @@ void vstgui_view_set_keyboard_callbacks(
 );
 
 void vstgui_view_clear_callbacks(VSTGUIView* view);
+END OF OLD COMMENTED OUT EVENT SYSTEM */
 
 // Bitmap functions
 VSTGUIBitmap* vstgui_bitmap_new(const char* path);
@@ -162,9 +164,26 @@ void vstgui_draw_set_line_width(VSTGUIDrawContext* context, double width);
 // Custom view drawing callback
 typedef void (*VSTGUICustomDrawCallback)(void* user_data, VSTGUIDrawContext* context, double left, double top, double right, double bottom);
 
+// Custom view mouse event callbacks
+typedef int (*VSTGUIMouseDownCallback)(void* user_data, double x, double y);
+typedef int (*VSTGUIMouseUpCallback)(void* user_data, double x, double y);
+typedef int (*VSTGUIMouseMovedCallback)(void* user_data, double x, double y, int is_dragging);
+
 // Custom view functions
 VSTGUIView* vstgui_custom_view_new(VSTGUIRect rect, void* user_data, VSTGUICustomDrawCallback draw_callback);
 void vstgui_custom_view_set_draw_callback(VSTGUIView* view, void* user_data, VSTGUICustomDrawCallback draw_callback);
+void vstgui_custom_view_set_mouse_callbacks(VSTGUIView* view, void* user_data, 
+                                             VSTGUIMouseDownCallback mouse_down,
+                                             VSTGUIMouseUpCallback mouse_up,
+                                             VSTGUIMouseMovedCallback mouse_moved);
+
+// Basic view interaction helpers
+void vstgui_view_set_mouse_enabled(VSTGUIView* view, int enabled);
+void vstgui_view_request_focus(VSTGUIView* view);
+
+// Platform initialization functions
+void vstgui_init();
+void vstgui_exit();
 
 #ifdef __cplusplus
 }

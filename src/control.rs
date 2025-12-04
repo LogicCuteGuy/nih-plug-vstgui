@@ -341,6 +341,8 @@ impl Control {
         unsafe { ffi::vstgui_control_get_max(self.inner.as_ptr()) }
     }
 
+    // DEPRECATED: Old event system using RustEventView (commented out)
+    /*
     /// Sets a listener to receive control value change notifications.
     ///
     /// The listener will be called when the control's value changes, when editing begins,
@@ -381,6 +383,7 @@ impl Control {
             );
         }
     }
+    */
 
     /// Returns a reference to the underlying view.
     ///

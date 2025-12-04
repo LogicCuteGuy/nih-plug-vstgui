@@ -30,10 +30,30 @@ fn main() {
                 }
             }
             
-            // If still not found, print available paths for debugging
+            // Fallback: search the directories on PATH for libclang.dll as a last resort
             if env::var("LIBCLANG_PATH").is_err() {
-                println!("cargo:warning=Could not find libclang.dll in standard locations");
+                if let Ok(path_env) = env::var("PATH") {
+                    for p in path_env.split(';') {
+                        if p.trim().is_empty() { continue; }
+                        let candidate = PathBuf::from(p).join("libclang.dll");
+                        if candidate.exists() {
+                            println!("cargo:warning=Found libclang.dll on PATH at {}", p);
+                            // SAFETY: affects only the build process
+                            unsafe { env::set_var("LIBCLANG_PATH", p); }
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // If still not found, print available paths and helpful hints
+            if env::var("LIBCLANG_PATH").is_err() {
+                println!("cargo:warning=Could not find libclang.dll in standard locations or on PATH");
                 println!("cargo:warning=Tried: {:?}", llvm_paths);
+                println!("cargo:warning=If you have LLVM installed, set the LIBCLANG_PATH environment variable to the directory that contains libclang.dll (e.g. C:\\Program Files\\LLVM\\bin)");
+                println!("cargo:warning=PowerShell (current session): $env:LIBCLANG_PATH=\"C:\\Program Files\\LLVM\\bin\"");
+                println!("cargo:warning=PowerShell (persist): setx LIBCLANG_PATH \"C:\\Program Files\\LLVM\\bin\"");
+                println!("cargo:warning=Or add it to .cargo/config.toml as: [env] LIBCLANG_PATH = \"C:\\Program Files\\LLVM\\bin\"");
             }
         }
     }
@@ -51,11 +71,24 @@ fn main() {
 
     // Build VSTGUI with CMake
     let mut config = cmake::Config::new(&vstgui_path);
+    // Match the Rust profile for MSVC runtime consistency
+    // On MSVC, prefer linking against the release CRT to match Rust's toolchain.
+    // Build VSTGUI in Release to avoid MSVCRTD dependencies.
+    let cmake_build_type = "Release";
     config
         // Disable standalone support as we only need the library
         .define("VSTGUI_STANDALONE", "OFF")
-        // Disable building tests
-        .define("VSTGUI_TOOLS", "OFF");
+        // Disable building tools/tests
+        .define("VSTGUI_TOOLS", "OFF")
+        // Ensure CMake uses matching runtime configuration
+        .define("CMAKE_BUILD_TYPE", cmake_build_type)
+        // Limit multi-config generators to Release only to avoid Debug CRT
+        .define("CMAKE_CONFIGURATION_TYPES", "Release")
+        // Force MSVC to use the release DLL CRT to match Rust (/MD)
+        .define("CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreadedDLL")
+        // Define NDEBUG to disable VSTGUI debug assertions
+        .define("CMAKE_CXX_FLAGS_RELEASE", "/MD /O2 /Ob2 /DNDEBUG")
+        .define("CMAKE_C_FLAGS_RELEASE", "/MD /O2 /Ob2 /DNDEBUG");
     
     // Build the vstgui target
     let dst = config.build_target("vstgui").build();
@@ -65,8 +98,8 @@ fn main() {
     
     // Try different possible library locations
     let lib_paths = vec![
-        build_dir.join("Debug").join("libs"),  // Windows MSVC Debug
         build_dir.join("Release").join("libs"), // Windows MSVC Release
+        build_dir.join("Debug").join("libs"),  // Windows MSVC Debug
         build_dir.join("vstgui").join("lib"),
         build_dir.join("vstgui").join("lib").join("Debug"),
         build_dir.join("vstgui").join("lib").join("Release"),
@@ -132,17 +165,33 @@ fn main() {
     println!("cargo:rerun-if-changed=wrapper.cpp");
 
     // Build the C++ wrapper
-    cc::Build::new()
+    let mut cc_build = cc::Build::new();
+    cc_build
         .cpp(true)
         .file("src/wrapper.cpp")
         .include(&vstgui_path)
         .include(vstgui_path.join("vstgui"))
         .flag_if_supported("-std=c++17")
-        .flag_if_supported("/std:c++17")
-        .compile("vstgui_wrapper");
+        .flag_if_supported("/std:c++17");
+
+    // Align MSVC runtime and iterator debug level with profile to avoid LNK2038
+    #[cfg(target_env = "msvc")]
+    {
+        // Force MSVC release runtime and iterator level to match Rust
+        cc_build.flag("/MD");
+        cc_build.flag("/D_ITERATOR_DEBUG_LEVEL=0");
+        cc_build.flag_if_supported("/Zc:externConstexpr");
+        // Define NDEBUG to disable VSTGUI debug assertions
+        cc_build.define("NDEBUG", "1");
+    }
+    
+    // Define NDEBUG globally to disable VSTGUI debug assertions
+    cc_build.define("NDEBUG", "1");
+
+    cc_build.compile("vstgui_wrapper");
 
     // Generate Rust bindings using bindgen
-    let builder = bindgen::Builder::default()
+    let mut builder = bindgen::Builder::default()
         .header("src/wrapper.h")
         // Platform-specific defines
         .clang_arg(if cfg!(target_os = "windows") {
@@ -182,6 +231,29 @@ fn main() {
                     break;
                 }
             }
+            
+            // Also try the PATH directories for libclang.dll as a fallback
+            if env::var("LIBCLANG_PATH").is_err() {
+                if let Ok(path_env) = env::var("PATH") {
+                    for p in path_env.split(';') {
+                        if p.trim().is_empty() { continue; }
+                        let candidate = PathBuf::from(p).join("libclang.dll");
+                        if candidate.exists() {
+                            println!("cargo:warning=Found libclang.dll on PATH at {}", p);
+                            // Add include path for bindgen & set LIBCLANG_PATH
+                            builder = builder.clang_arg(format!("-I{}", p));
+                            unsafe { env::set_var("LIBCLANG_PATH", p); }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if env::var("LIBCLANG_PATH").is_err() {
+            println!("cargo:warning=bindgen: Unable to automatically locate libclang.dll.");
+            println!("cargo:warning=Please install LLVM (https://llvm.org) or make libclang.dll available on PATH.");
+            println!("cargo:warning=Then set LIBCLANG_PATH to the directory containing libclang.dll (e.g. C:\\Program Files\\LLVM\\bin).\n");
         }
     }
     

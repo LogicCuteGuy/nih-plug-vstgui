@@ -255,6 +255,16 @@ impl View {
         self.inner.as_ptr()
     }
 
+    /// Enable or disable mouse input handling for this view.
+    pub fn enable_mouse(&mut self, enabled: bool) {
+        unsafe { ffi::vstgui_view_set_mouse_enabled(self.inner.as_ptr(), if enabled { 1 } else { 0 }) }
+    }
+
+    /// Request keyboard focus for this view.
+    pub fn request_focus(&mut self) {
+        unsafe { ffi::vstgui_view_request_focus(self.inner.as_ptr()) }
+    }
+
     /// Creates a View from a raw pointer without taking ownership.
     ///
     /// This increments the reference count of the underlying CView.
@@ -287,7 +297,9 @@ impl View {
             _marker: PhantomData,
         })
     }
-
+    // DEPRECATED: Old event system using RustEventView (commented out)
+    // Use CustomViewHandler trait and CustomView instead for mouse events
+    /*
     /// Sets a mouse event handler for this view.
     ///
     /// The handler will be called when mouse events occur on this view.
@@ -334,7 +346,10 @@ impl View {
             );
         }
     }
+    */
 
+    // DEPRECATED: Old event system using RustEventView (commented out)
+    /*
     /// Sets a keyboard event handler for this view.
     ///
     /// The handler will be called when keyboard events occur on this view.
@@ -379,7 +394,10 @@ impl View {
             );
         }
     }
+    */
 
+    // DEPRECATED: Old event system using RustEventView (commented out)
+    /*
     /// Clears all event handlers from this view.
     ///
     /// This removes both mouse and keyboard event handlers.
@@ -399,6 +417,7 @@ impl View {
             ffi::vstgui_view_clear_callbacks(self.inner.as_ptr());
         }
     }
+    */
 }
 
 impl Drop for View {

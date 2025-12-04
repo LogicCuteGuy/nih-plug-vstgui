@@ -11,6 +11,11 @@ description = "A simple gain plugin with a VSTGUI GUI"
 # The `lib` artifact is needed for the standalone target
 crate-type = ["cdylib", "lib"]
 
+[[bin]]
+name = "gain_gui_vstgui_standalone"
+path = "src/main.rs"
+required-features = ["nih_plug/standalone"]
+
 [dependencies]
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug/", features = ["standalone"] }
 nih_plug_vstgui = { path = "../" }
