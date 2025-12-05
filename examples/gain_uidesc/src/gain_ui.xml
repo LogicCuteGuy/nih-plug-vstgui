@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<vstgui-ui-description version="1">
+  <colors>
+    <color name="Background" rgba="#28282DFF"/>
+    <color name="KnobFill" rgba="#464650FF"/>
+    <color name="KnobIndicator" rgba="#FF8C00FF"/>
+  </colors>
+  
+  <control-tags>
+    <control-tag name="GainTag" tag="0"/>
+  </control-tags>
+  
+  <custom>
+    <attributes name="FocusDrawing"/>
+    <attributes name="UIGridController"/>
+    <attributes name="UIEditController"/>
+    <attributes name="UIAttributesController"/>
+    <attributes name="UIViewCreatorDataSource"/>
+    <attributes name="UIBitmapsDataSource"/>
+    <attributes name="UIColorsDataSource"/>
+  </custom>
+  
+  <bitmaps/>
+  
+  <fonts/>
+  
+  <template name="GainEditor" size="400, 300" class="CViewContainer" 
+            background-color="Background" 
+            background-color-draw-style="filled and stroked"
+            mouse-enabled="true" 
+            transparent="false">
+    <view class="CKnob" 
+          origin="150, 100" 
+          size="100, 100"
+          control-tag="GainTag"
+          angle-start="135"
+          angle-range="270"
+          circle-drawing="true"
+          corona-color="KnobFill"
+          corona-drawing="true"
+          corona-inset="5"
+          corona-outline="true"
+          corona-outline-width-add="2"
+          handle-color="KnobIndicator"
+          handle-line-width="3"
+          zoom-factor="10"/>
+  </template>
+</vstgui-ui-description>

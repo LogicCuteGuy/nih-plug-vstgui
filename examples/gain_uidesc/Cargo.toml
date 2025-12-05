@@ -1,0 +1,15 @@
+[package]
+name = "gain_uidesc"
+version = "0.1.0"
+edition = "2021"
+authors = ["NIH-plug VSTGUI Contributors"]
+license = "ISC"
+
+description = "Example plugin demonstrating VSTGUI UIDescription XML-based UI"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug/" }
+nih_plug_vstgui = { path = "../../" }

@@ -1,5 +1,10 @@
 [workspace]
-members = [".", "examples", "xtask"]
+resolver = "2"
+members = [
+    "examples/gain_uidesc",
+    "examples/gain_gui_vstgui",
+    "xtask"
+]
 
 [package]
 name = "nih_plug_vstgui"

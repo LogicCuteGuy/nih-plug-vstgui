@@ -9,6 +9,12 @@
 #include "vstgui/lib/platform/iplatformframe.h"
 #include "vstgui/lib/platform/iplatformframecallback.h"
 #include "vstgui/lib/platform/platformfactory.h"
+#include "vstgui/uidescription/uidescription.h"
+#include "vstgui/uidescription/icontroller.h"
+#include "vstgui/uidescription/uicontentprovider.h"
+#include "vstgui/uidescription/cstream.h"
+#include <memory>
+#include <unordered_map>
 
 #if WINDOWS
 #include <Windows.h>
@@ -885,5 +891,403 @@ void vstgui_custom_view_set_mouse_callbacks(VSTGUIView* view, void* user_data,
             fflush(stderr);
         }
     }
+
+// UIDescription Controller - bridges to Rust callbacks
+class RustUIDescriptionController : public IController, public ReferenceCounted<int32_t> {
+public:
+    RustUIDescriptionController(void* userData, VSTGUIUIDescriptionControllerCallback callback)
+        : userData(userData), callback(callback) {}
+
+    // IController implementation
+    CView* verifyView(CView* view, const UIAttributes& attributes, const IUIDescription* description) override {
+        // Optional: add custom verification logic here
+        return view;
+    }
+
+    void valueChanged(CControl* pControl) override {
+        if (callback && userData && pControl && pControl->getTag() > 0) {
+            callback(userData, nullptr, pControl->getValue());
+        }
+    }
+
+    void controlTagWillChange(CControl* control) override {
+        // Called before tag changes
+    }
+
+    void controlTagDidChange(CControl* control) override {
+        // Called after tag changes
+    }
+
+private:
+    void* userData;
+    VSTGUIUIDescriptionControllerCallback callback;
+};
+
+// UIDescription wrapper structure
+struct RustUIDescription {
+    SharedPointer<UIDescription> uiDesc;
+    SharedPointer<RustUIDescriptionController> controller;
+    SharedPointer<MemoryContentProvider> provider;  // Keep memory provider alive during parse()
+    std::unordered_map<std::string, SharedPointer<CView>> createdViews;
+    
+    ~RustUIDescription() {
+        createdViews.clear();
+        controller = nullptr;
+        provider = nullptr;
+        uiDesc = nullptr;
+    }
+};
+
+// Helper function to recursively find control by tag
+static CControl* findControlByTag(CView* parent, int tag) {
+    if (!parent) return nullptr;
+    
+    // Check if this view itself is the control we're looking for
+    if (auto ctrl = dynamic_cast<CControl*>(parent)) {
+        if (ctrl->getTag() == tag) {
+            return ctrl;
+        }
+    }
+    
+    // If parent is a container, search its children using public API
+    if (auto container = parent->asViewContainer()) {
+        uint32_t numChildren = container->getNbViews();
+        for (uint32_t i = 0; i < numChildren; ++i) {
+            CView* child = container->getView(i);
+            if (auto found = findControlByTag(child, tag)) {
+                return found;
+            }
+        }
+    }
+    return nullptr;
+}
+
+// UIDescription functions
+VSTGUIUIDescription* vstgui_uidescription_new(const char* xml_path, void* user_data) {
+    fprintf(stderr, "[VSTGUI] vstgui_uidescription_new: path=%s, user_data=%p\n", xml_path, user_data);
+    fflush(stderr);
+    
+    if (!xml_path) {
+        fprintf(stderr, "[VSTGUI] vstgui_uidescription_new: xml_path is null\n");
+        fflush(stderr);
+        return nullptr;
+    }
+
+    ensureVstguiPlatformInitialized();
+
+    // Debug: Check if file exists and can be opened
+    FILE* testFile = fopen(xml_path, "r");
+    if (testFile) {
+        fseek(testFile, 0, SEEK_END);
+        long fileSize = ftell(testFile);
+        fprintf(stderr, "[VSTGUI] XML file exists, size: %ld bytes\n", fileSize);
+        fclose(testFile);
+    } else {
+        fprintf(stderr, "[VSTGUI] WARNING: Cannot open XML file at: %s\n", xml_path);
+    }
+    fflush(stderr);
+
+    try {
+        RustUIDescription* wrapper = new RustUIDescription();
+        
+        // Create the UIDescription from the XML file
+        wrapper->uiDesc = owned(new UIDescription(xml_path));
+        if (!wrapper->uiDesc) {
+            fprintf(stderr, "[VSTGUI] vstgui_uidescription_new: failed to create UIDescription\n");
+            fflush(stderr);
+            delete wrapper;
+            return nullptr;
+        }
+        
+        // Debug: Check what was loaded
+        std::list<const std::string*> checkTemplates;
+        wrapper->uiDesc->collectTemplateViewNames(checkTemplates);
+        fprintf(stderr, "[VSTGUI] UIDescription created with %zu templates\n", checkTemplates.size());
+        fflush(stderr);
+        
+        // Create and attach controller
+        wrapper->controller = owned(new RustUIDescriptionController(user_data, nullptr));
+        
+        fprintf(stderr, "[VSTGUI] vstgui_uidescription_new: successfully created UIDescription at %p\n", 
+                (void*)wrapper);
+        fflush(stderr);
+        
+        return reinterpret_cast<VSTGUIUIDescription*>(wrapper);
+    } catch (const std::exception& e) {
+        fprintf(stderr, "[VSTGUI] vstgui_uidescription_new: exception: %s\n", e.what());
+        fflush(stderr);
+        return nullptr;
+    } catch (...) {
+        fprintf(stderr, "[VSTGUI] vstgui_uidescription_new: unknown exception\n");
+        fflush(stderr);
+        return nullptr;
+    }
+}
+
+
+// Create UIDescription from XML data in memory
+VSTGUIUIDescription* vstgui_uidescription_new_from_memory(const char* xml_data, size_t xml_data_len, void* user_data) {
+    fprintf(stderr, "[VSTGUI] vstgui_uidescription_new_from_memory: xml_data_len=%zu, user_data=%p\n", xml_data_len, user_data);
+    fflush(stderr);
+    
+    if (!xml_data || xml_data_len == 0) {
+        fprintf(stderr, "[VSTGUI] vstgui_uidescription_new_from_memory: invalid data\n");
+        fflush(stderr);
+        return nullptr;
+    }
+
+    ensureVstguiPlatformInitialized();
+
+    try {
+        auto wrapper = new RustUIDescription();
+        
+        // Create a MemoryContentProvider that wraps the XML data
+        fprintf(stderr, "[VSTGUI] Creating MemoryContentProvider with %zu bytes\n", xml_data_len);
+        fflush(stderr);
+        
+        wrapper->provider = owned(new MemoryContentProvider(xml_data, (uint32_t)xml_data_len));
+        if (!wrapper->provider) {
+            fprintf(stderr, "[VSTGUI] Failed to create MemoryContentProvider\n");
+            fflush(stderr);
+            delete wrapper;
+            return nullptr;
+        }
+        
+        // Create UIDescription with the memory provider
+        fprintf(stderr, "[VSTGUI] Creating UIDescription with MemoryContentProvider\n");
+        fflush(stderr);
+        
+        wrapper->uiDesc = owned(new UIDescription(wrapper->provider.get()));
+        if (!wrapper->uiDesc) {
+            fprintf(stderr, "[VSTGUI] Failed to create UIDescription from memory provider\n");
+            fflush(stderr);
+            delete wrapper;
+            return nullptr;
+        }
+        
+        fprintf(stderr, "[VSTGUI] UIDescription created successfully\n");
+        fflush(stderr);
+        
+        // Try to parse the UIDescription (JSON should work, XML crashes)
+        fprintf(stderr, "[VSTGUI] Calling parse() to load JSON/XML data...\n");
+        fflush(stderr);
+        
+        bool parse_result = false;
+        try {
+            parse_result = wrapper->uiDesc->parse();
+            fprintf(stderr, "[VSTGUI] Parse completed, result: %d\n", (int)parse_result);
+        } catch (const std::exception& e) {
+            fprintf(stderr, "[VSTGUI] Parse threw exception: %s\n", e.what());
+        } catch (...) {
+            fprintf(stderr, "[VSTGUI] Parse threw unknown exception\n");
+        }
+        fflush(stderr);
+        
+        // Check templates
+        std::list<const std::string*> templates;
+        wrapper->uiDesc->collectTemplateViewNames(templates);
+        fprintf(stderr, "[VSTGUI] UIDescription has %zu templates\n", templates.size());
+        for (const auto* tpl : templates) {
+            fprintf(stderr, "[VSTGUI]   - %s\n", tpl->c_str());
+        }
+        fflush(stderr);
+        
+        // Create and attach controller
+        wrapper->controller = owned(new RustUIDescriptionController(user_data, nullptr));
+        
+        fprintf(stderr, "[VSTGUI] Successfully created UIDescription\n");
+        fflush(stderr);
+        
+        return (VSTGUIUIDescription*)wrapper;
+    } catch (const std::exception& e) {
+        fprintf(stderr, "[VSTGUI] Exception in vstgui_uidescription_new_from_memory: %s\n", e.what());
+        fflush(stderr);
+        return nullptr;
+    } catch (...) {
+        fprintf(stderr, "[VSTGUI] Unknown exception in vstgui_uidescription_new_from_memory\n");
+        fflush(stderr);
+        return nullptr;
+    }
+}
+
+void vstgui_uidescription_free(VSTGUIUIDescription* ui_desc) {
+    fprintf(stderr, "[VSTGUI] vstgui_uidescription_free: ui_desc=%p\n", ui_desc);
+    fflush(stderr);
+    
+    if (ui_desc) {
+        auto* wrapper = reinterpret_cast<RustUIDescription*>(ui_desc);
+        delete wrapper;
+    }
+}
+
+VSTGUIView* vstgui_uidescription_create_view(
+    VSTGUIUIDescription* ui_desc,
+    const char* view_name,
+    void* controller_user_data,
+    VSTGUIUIDescriptionControllerCallback controller_callback
+) {
+    fprintf(stderr, "[VSTGUI] vstgui_uidescription_create_view: ui_desc=%p, view_name=%s, controller_user_data=%p\n",
+            ui_desc, view_name, controller_user_data);
+    fflush(stderr);
+    
+    if (!ui_desc || !view_name) {
+        fprintf(stderr, "[VSTGUI] vstgui_uidescription_create_view: invalid arguments\n");
+        fflush(stderr);
+        return nullptr;
+    }
+
+    try {
+        auto* wrapper = reinterpret_cast<RustUIDescription*>(ui_desc);
+        if (!wrapper->uiDesc) {
+            fprintf(stderr, "[VSTGUI] vstgui_uidescription_create_view: wrapper->uiDesc is null\n");
+            fflush(stderr);
+            return nullptr;
+        }
+
+        // Debug: List all available templates
+        std::list<const std::string*> templateNames;
+        wrapper->uiDesc->collectTemplateViewNames(templateNames);
+        fprintf(stderr, "[VSTGUI] Available templates (%zu):\n", templateNames.size());
+        for (auto* name : templateNames) {
+            fprintf(stderr, "[VSTGUI]   - %s\n", name->c_str());
+        }
+        fflush(stderr);
+
+        // Update controller if callback provided
+        if (controller_callback) {
+            wrapper->controller = owned(new RustUIDescriptionController(
+                controller_user_data, controller_callback));
+        }
+
+        // Create the view from the template
+        fprintf(stderr, "[VSTGUI] Attempting to create view '%s'...\n", view_name);
+        fflush(stderr);
+        CView* view = wrapper->uiDesc->createView(view_name, wrapper->controller.get());
+        if (view) {
+            // Store reference to keep it alive
+            wrapper->createdViews[view_name] = view;
+            fprintf(stderr, "[VSTGUI] vstgui_uidescription_create_view: created view %p\n", (void*)view);
+            fflush(stderr);
+            return reinterpret_cast<VSTGUIView*>(view);
+        } else {
+            fprintf(stderr, "[VSTGUI] vstgui_uidescription_create_view: failed to create view\n");
+            fflush(stderr);
+            return nullptr;
+        }
+    } catch (const std::exception& e) {
+        fprintf(stderr, "[VSTGUI] vstgui_uidescription_create_view: exception: %s\n", e.what());
+        fflush(stderr);
+        return nullptr;
+    } catch (...) {
+        fprintf(stderr, "[VSTGUI] vstgui_uidescription_create_view: unknown exception\n");
+        fflush(stderr);
+        return nullptr;
+    }
+}
+
+VSTGUIView* vstgui_uidescription_get_view(
+    VSTGUIUIDescription* ui_desc,
+    const char* view_name
+) {
+    fprintf(stderr, "[VSTGUI] vstgui_uidescription_get_view: ui_desc=%p, view_name=%s\n",
+            ui_desc, view_name);
+    fflush(stderr);
+    
+    if (!ui_desc || !view_name) {
+        fprintf(stderr, "[VSTGUI] vstgui_uidescription_get_view: invalid arguments\n");
+        fflush(stderr);
+        return nullptr;
+    }
+
+    try {
+        auto* wrapper = reinterpret_cast<RustUIDescription*>(ui_desc);
+        auto it = wrapper->createdViews.find(view_name);
+        if (it != wrapper->createdViews.end()) {
+            CView* view = it->second;
+            fprintf(stderr, "[VSTGUI] vstgui_uidescription_get_view: found view %p\n", (void*)view);
+            fflush(stderr);
+            return reinterpret_cast<VSTGUIView*>(view);
+        }
+    } catch (...) {
+        fprintf(stderr, "[VSTGUI] vstgui_uidescription_get_view: exception\n");
+        fflush(stderr);
+    }
+    
+    fprintf(stderr, "[VSTGUI] vstgui_uidescription_get_view: view not found\n");
+    fflush(stderr);
+    return nullptr;
+}
+
+VSTGUIControl* vstgui_uidescription_find_control(
+    VSTGUIUIDescription* ui_desc,
+    const char* tag
+) {
+    fprintf(stderr, "[VSTGUI] vstgui_uidescription_find_control: ui_desc=%p, tag=%s\n",
+            ui_desc, tag);
+    fflush(stderr);
+    
+    if (!ui_desc || !tag) {
+        fprintf(stderr, "[VSTGUI] vstgui_uidescription_find_control: invalid arguments\n");
+        fflush(stderr);
+        return nullptr;
+    }
+
+    try {
+        int tagValue = std::stoi(tag);
+        auto* wrapper = reinterpret_cast<RustUIDescription*>(ui_desc);
+        
+        // Search through all created views for a control with matching tag
+        for (auto& viewPair : wrapper->createdViews) {
+            CView* view = viewPair.second;
+            if (view) {
+                // Recursively search for control
+                if (auto ctrl = findControlByTag(view, tagValue)) {
+                    fprintf(stderr, "[VSTGUI] vstgui_uidescription_find_control: found control %p\n", (void*)ctrl);
+                    fflush(stderr);
+                    return reinterpret_cast<VSTGUIControl*>(ctrl);
+                }
+            }
+        }
+    } catch (...) {
+        fprintf(stderr, "[VSTGUI] vstgui_uidescription_find_control: exception\n");
+        fflush(stderr);
+    }
+    
+    fprintf(stderr, "[VSTGUI] vstgui_uidescription_find_control: control not found\n");
+    fflush(stderr);
+    return nullptr;
+}
+
+int vstgui_uidescription_set_control_value(
+    VSTGUIUIDescription* ui_desc,
+    const char* tag,
+    float value
+) {
+    fprintf(stderr, "[VSTGUI] vstgui_uidescription_set_control_value: ui_desc=%p, tag=%s, value=%f\n",
+            ui_desc, tag, value);
+    fflush(stderr);
+    
+    VSTGUIControl* ctrl = vstgui_uidescription_find_control(ui_desc, tag);
+    if (ctrl) {
+        vstgui_control_set_value(ctrl, value);
+        return 1;
+    }
+    return 0;
+}
+
+float vstgui_uidescription_get_control_value(
+    VSTGUIUIDescription* ui_desc,
+    const char* tag
+) {
+    fprintf(stderr, "[VSTGUI] vstgui_uidescription_get_control_value: ui_desc=%p, tag=%s\n",
+            ui_desc, tag);
+    fflush(stderr);
+    
+    VSTGUIControl* ctrl = vstgui_uidescription_find_control(ui_desc, tag);
+    if (ctrl) {
+        return vstgui_control_get_value(ctrl);
+    }
+    return 0.0f;
+}
 
 } // extern "C"

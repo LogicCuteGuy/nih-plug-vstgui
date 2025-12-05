@@ -23,9 +23,16 @@ This integration allows you to create plugin interfaces using VSTGUI's extensive
 
 | Platform | Backend | Status |
 |----------|---------|--------|
-| Windows  | Win32   | ✅ Supported |
-| macOS    | Cocoa   | ✅ Supported |
-| Linux    | X11     | ✅ Supported |
+| Windows  | Win32   | ✅ Supported (tested) |
+| macOS    | Cocoa   | ⚪ Untested |
+| Linux    | X11     | ⚪ Untested |
+
+> Note: Current automated/manual testing is Windows-only.
+
+### Known issue: UIDescription parser
+
+- VSTGUI 4.15.0 UIDescription `parse()` crashes on this setup (XML/JSON, memory/file providers). The XML is embedded successfully via `include_str!`, but loading via `UIDescription::from_memory` leads to an access violation in the VSTGUI parser.
+- Workaround: build UIs programmatically (e.g., `CustomView`) until the upstream parser bug is fixed or VSTGUI is upgraded.
 
 ## Installation
 

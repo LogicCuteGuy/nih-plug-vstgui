@@ -185,6 +185,52 @@ void vstgui_view_request_focus(VSTGUIView* view);
 void vstgui_init();
 void vstgui_exit();
 
+// UIDescription opaque type
+typedef struct VSTGUIUIDescription VSTGUIUIDescription;
+
+// UIDescription controller callback for parameter changes
+typedef void (*VSTGUIUIDescriptionControllerCallback)(void* user_data, const char* tag, float value);
+
+// UIDescription functions
+VSTGUIUIDescription* vstgui_uidescription_new(const char* xml_path, void* user_data);
+VSTGUIUIDescription* vstgui_uidescription_new_from_memory(const char* xml_data, size_t xml_data_len, void* user_data);
+void vstgui_uidescription_free(VSTGUIUIDescription* ui_desc);
+
+// Create a view from UIDescription
+// Returns nullptr if the view name is not found
+VSTGUIView* vstgui_uidescription_create_view(
+    VSTGUIUIDescription* ui_desc,
+    const char* view_name,
+    void* controller_user_data,
+    VSTGUIUIDescriptionControllerCallback controller_callback
+);
+
+// Get a view by name from UIDescription (already created)
+VSTGUIView* vstgui_uidescription_get_view(
+    VSTGUIUIDescription* ui_desc,
+    const char* view_name
+);
+
+// Find a control by tag name in the UI description
+VSTGUIControl* vstgui_uidescription_find_control(
+    VSTGUIUIDescription* ui_desc,
+    const char* tag
+);
+
+// Set a control's value by tag
+int vstgui_uidescription_set_control_value(
+    VSTGUIUIDescription* ui_desc,
+    const char* tag,
+    float value
+);
+
+// Get a control's value by tag
+float vstgui_uidescription_get_control_value(
+    VSTGUIUIDescription* ui_desc,
+    const char* tag
+);
+
 #ifdef __cplusplus
 }
 #endif
+

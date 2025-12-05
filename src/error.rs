@@ -80,6 +80,21 @@ pub enum VSTGUIError {
     /// VSTGUI is not thread-safe and must be accessed from the main/GUI thread.
     /// This error is raised when an operation is attempted from the wrong thread.
     ThreadSafetyViolation,
+
+    /// Failed to create a UIDescription from an XML file.
+    ///
+    /// The string contains details about why the UIDescription could not be created.
+    FailedToCreateUIDescription(String),
+
+    /// Failed to create a view from a UIDescription template.
+    ///
+    /// The string contains the name of the view that failed to create.
+    FailedToCreateView(String),
+
+    /// A view or control was not found.
+    ///
+    /// The string contains the name or tag of the view/control that was not found.
+    NotFound(String),
 }
 
 impl fmt::Display for VSTGUIError {
@@ -123,6 +138,15 @@ impl fmt::Display for VSTGUIError {
                     f,
                     "Thread safety violation: VSTGUI must be accessed from the main thread"
                 )
+            }
+            VSTGUIError::FailedToCreateUIDescription(msg) => {
+                write!(f, "Failed to create UIDescription: {}", msg)
+            }
+            VSTGUIError::FailedToCreateView(msg) => {
+                write!(f, "Failed to create view: {}", msg)
+            }
+            VSTGUIError::NotFound(msg) => {
+                write!(f, "Not found: {}", msg)
             }
         }
     }

@@ -1,0 +1,45 @@
+{
+  "vstgui-ui-description": {
+    "version": "1",
+    "colors": {
+      "Background": "#28282D",
+      "KnobFill": "#464650",
+      "KnobIndicator": "#FF8C00"
+    },
+    "fonts": {},
+    "control-tags": {
+      "GainTag": "0"
+    },
+    "templates": {
+      "GainEditor": {
+        "class": "CViewContainer",
+        "attributes": {
+          "size": "400, 300",
+          "origin": "0, 0",
+          "background-color": "Background"
+        },
+        "children": [
+          {
+            "class": "CKnob",
+            "attributes": {
+              "origin": "150, 100",
+              "size": "100, 100",
+              "control-tag": "GainTag",
+              "default-value": "0.5",
+              "min-value": "0",
+              "max-value": "1",
+              "angle-start": "135",
+              "angle-range": "270",
+              "value-inset": "5",
+              "zoom-factor": "10",
+              "circle-drawing": "true",
+              "handle-shadow-color": "KnobIndicator",
+              "handle-color": "KnobIndicator",
+              "background-color": "KnobFill"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

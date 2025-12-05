@@ -208,6 +208,10 @@ pub use state::VSTGUIState;
 mod editor_interface;
 pub use editor_interface::EditorInterface;
 
+// UIDescription module
+mod uidescription;
+pub use uidescription::UIDescription;
+
 // Bitmap module
 mod bitmap;
 pub use bitmap::Bitmap;

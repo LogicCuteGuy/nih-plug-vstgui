@@ -80,6 +80,8 @@ fn main() {
         .define("VSTGUI_STANDALONE", "OFF")
         // Disable building tools/tests
         .define("VSTGUI_TOOLS", "OFF")
+        // Enable UIDescription support
+        .define("VSTGUI_UIDESCRIPTION_SUPPORT", "ON")
         // Ensure CMake uses matching runtime configuration
         .define("CMAKE_BUILD_TYPE", cmake_build_type)
         // Limit multi-config generators to Release only to avoid Debug CRT
@@ -90,8 +92,21 @@ fn main() {
         .define("CMAKE_CXX_FLAGS_RELEASE", "/MD /O2 /Ob2 /DNDEBUG")
         .define("CMAKE_C_FLAGS_RELEASE", "/MD /O2 /Ob2 /DNDEBUG");
     
-    // Build the vstgui target
+    // Build both vstgui and vstgui_uidescription targets
     let dst = config.build_target("vstgui").build();
+    
+    // Also build the uidescription library
+    let mut uidesc_config = cmake::Config::new(&vstgui_path);
+    uidesc_config
+        .define("VSTGUI_STANDALONE", "OFF")
+        .define("VSTGUI_TOOLS", "OFF")
+        .define("VSTGUI_UIDESCRIPTION_SUPPORT", "ON")
+        .define("CMAKE_BUILD_TYPE", cmake_build_type)
+        .define("CMAKE_CONFIGURATION_TYPES", "Release")
+        .define("CMAKE_MSVC_RUNTIME_LIBRARY", "MultiThreadedDLL")
+        .define("CMAKE_CXX_FLAGS_RELEASE", "/MD /O2 /Ob2 /DNDEBUG")
+        .define("CMAKE_C_FLAGS_RELEASE", "/MD /O2 /Ob2 /DNDEBUG");
+    uidesc_config.build_target("vstgui_uidescription").build();
 
     // The library will be in build/vstgui/lib or build/Debug depending on platform
     let build_dir = dst.join("build");
@@ -115,7 +130,25 @@ fn main() {
         }
     }
     
+    // Link the vstgui base library
     println!("cargo:rustc-link-lib=static=vstgui");
+    
+    // Also link vstgui_uidescription if it was built as a separate library
+    // Check if the uidescription library exists
+    let uidesc_lib_name = if cfg!(target_os = "windows") {
+        "vstgui_uidescription.lib"
+    } else if cfg!(target_os = "macos") {
+        "libvstgui_uidescription.a"
+    } else {
+        "libvstgui_uidescription.a"
+    };
+    
+    for lib_path in &lib_paths {
+        if lib_path.join(uidesc_lib_name).exists() {
+            println!("cargo:rustc-link-lib=static=vstgui_uidescription");
+            break;
+        }
+    }
 
     // Platform-specific linking
     #[cfg(target_os = "windows")]
@@ -181,6 +214,7 @@ fn main() {
         cc_build.flag("/MD");
         cc_build.flag("/D_ITERATOR_DEBUG_LEVEL=0");
         cc_build.flag_if_supported("/Zc:externConstexpr");
+        cc_build.flag_if_supported("/EHsc");  // Enable exception handling
         // Define NDEBUG to disable VSTGUI debug assertions
         cc_build.define("NDEBUG", "1");
     }
